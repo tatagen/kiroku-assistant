@@ -95,12 +95,21 @@ void draw() {
 }
 
 // ---------------------------------------------------------------- 通信
-void connectWiFi() {
-  if (WiFi.status() == WL_CONNECTED) return;
+void connectWiFi() {                 // 最初の1回だけ接続を始め、あとは自動再接続に任せる
+  static bool started = false;
+  static bool reported = false;
+  if (WiFi.status() == WL_CONNECTED) {
+    if (!reported) { setNote("IP " + WiFi.localIP().toString()); reported = true; }
+    return;
+  }
+  reported = false;
+  if (started) return;
+  started = true;
   WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
   WiFi.begin(WIFI_SSID, WIFI_PASS);
   for (int i = 0; i < 40 && WiFi.status() != WL_CONNECTED; i++) { delay(250); }
-  if (WiFi.status() == WL_CONNECTED) setNote("IP " + WiFi.localIP().toString());
+  if (WiFi.status() == WL_CONNECTED) { setNote("IP " + WiFi.localIP().toString()); reported = true; }
   else setNote("WiFi NG: check SSID/2.4GHz");
 }
 
