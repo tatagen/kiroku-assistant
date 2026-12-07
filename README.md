@@ -90,6 +90,11 @@ C:\Users\User\.sgvenv\Scripts\python.exe -X utf8 -m unittest discover tests
 2. `python server.py --https` → スマホで `https://<PCのIPアドレス>:8443`（警告が出たら続行）
 
 ## ESP32 グラスの接続
+
+### まず試す：カメラなしの接続テスト（ESP32 開発ボード＋OLED＋圧電センサー）
+[firmware/glass_test/glass_test.ino](firmware/glass_test/glass_test.ino)。圧電振動センサーを「叩くスイッチ」として使う（1回トン＝★マーク、2回トントン＝記録開始・停止）。OLED に記録状態と経過時間、叩いた強さのバーを表示する。配線と手順はファイル冒頭のコメントを参照。
+
+### カメラ付き（ESP32-CAM）
 試作ファームウェア: [firmware/glass_cam/glass_cam.ino](firmware/glass_cam/glass_cam.ino)（ESP32-CAM 用）
 1. `secrets.example.h` を `secrets.h` にコピーし、Wi-Fi・サーバーURL・ログイン名・パスワードを書く
 2. Arduino IDE でボード「AI Thinker ESP32-CAM」を選んで書き込む（OLED を使うなら `USE_OLED` を 1 に）
