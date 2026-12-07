@@ -41,7 +41,7 @@
 #define PIN_SCL 22
 #define OLED_ADDR 0x3C        // 映らないときは 0x3D を試す
 
-#define TAP_THRESHOLD 600     // 0〜4095。叩いてもバーが届かなければ下げる、勝手に反応するなら上げる
+#define TAP_THRESHOLD 400     // 0〜4095。叩いてもバーが届かなければ下げる、勝手に反応するなら上げる
 #define TAP_GAP_MS 120        // 1回の叩きの揺れが収まるまでの時間
 #define DOUBLE_TAP_MS 450     // この時間内に2回叩くと「トントン」
 #define POLL_MS 2000
@@ -56,7 +56,8 @@ int stPhotos = 0, stMarks = 0;
 uint32_t stAt = 0;
 String note = "";             // 一時的なメッセージ（数秒表示）
 uint32_t noteAt = 0;
-int level = 0;                // 圧電の最近の最大値（バー表示用）
+int level = 0;                // 圧電の最近の最大値（バー表示用。表示のたびに少しずつ下げる）
+int peak = 0;                 // シリアル表示用の最大値
 
 // ---------------------------------------------------------------- 表示
 void flash() {                // 操作の合図（白黒反転）
@@ -162,7 +163,8 @@ bool inTap = false;
 
 void readPiezo() {
   int v = analogRead(PIN_PIEZO);
-  level = max(v, (int)(level * 0.9));          // バーはゆっくり下がる
+  if (v > level) level = v;
+  if (v > peak) peak = v;
   uint32_t now = millis();
   if (v >= TAP_THRESHOLD) {
     if (!inTap) { inTap = true; tapCount++; lastTapAt = now; Serial.printf("tap %d (%d)\n", tapCount, v); }
@@ -211,6 +213,12 @@ void loop() {
     connectWiFi();
     if (WiFi.status() == WL_CONNECTED) pollState();
   }
-  if (millis() - lastDraw > 100) { lastDraw = millis(); draw(); }
+  if (millis() - lastDraw > 100) { lastDraw = millis(); draw(); level = level * 0.8; }
+  static uint32_t lastLog = 0;
+  if (millis() - lastLog > 250) {               // 圧電の値をシリアルに出す（しきい値調整用）
+    lastLog = millis();
+    if (peak > 40) Serial.printf("piezo peak %d (threshold %d)\n", peak, TAP_THRESHOLD);
+    peak = 0;
+  }
   delay(2);
 }
