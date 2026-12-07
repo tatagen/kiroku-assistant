@@ -1,0 +1,8 @@
+{
+  "name": "kiroku-assistant",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": { "directory": "./static", "binding": "ASSETS", "run_worker_first": true },
+  "kv_namespaces": [{ "binding": "RECORDS", "id": "be8156714c4c4176bf6fe011d34b9aec" }]
+}

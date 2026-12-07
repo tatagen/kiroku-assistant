@@ -1,0 +1,9 @@
+records/
+node_modules/
+.wrangler/
+.dev.vars
+cert.pem
+key.pem
+__pycache__/
+*.log
+.claude/settings.local.json

@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "kiroku", "runtimeExecutable": "C:/Users/User/.sgvenv/Scripts/python.exe", "runtimeArgs": ["-X", "utf8", "server.py", "--port", "8765"], "port": 8765 }
+  ]
+}

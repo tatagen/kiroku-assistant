@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>記録アシスタント</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2430; --sub:#5b6575; --line:#dde1e7; --acc:#1f6feb; --rec:#d93025; --ok:#188038; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,"Hiragino Sans","Yu Gothic UI",sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; align-items:center; gap:12px; padding:10px 16px; background:var(--card); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:5; flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0; }
+  .pill { font-size:12px; padding:3px 8px; border-radius:99px; background:#eef1f5; color:var(--sub); }
+  .pill.on { background:#fde8e7; color:var(--rec); font-weight:700; }
+  .pill.ai { background:#e6f4ea; color:var(--ok); }
+  main { display:grid; grid-template-columns: minmax(300px,420px) 1fr; gap:14px; padding:14px; }
+  @media (max-width: 860px) { main { grid-template-columns:1fr; } }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px; }
+  h2 { font-size:15px; margin:0 0 8px; }
+  video { width:100%; aspect-ratio:4/3; background:#111; border-radius:8px; object-fit:cover; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:8px; align-items:center; }
+  button { font:inherit; font-size:14px; padding:9px 12px; border-radius:8px; border:1px solid var(--line); background:#fff; cursor:pointer; }
+  button:hover { background:#f0f3f7; }
+  button.primary { background:var(--acc); color:#fff; border-color:var(--acc); }
+  button.rec { background:var(--rec); color:#fff; border-color:var(--rec); }
+  button:disabled { opacity:.5; cursor:default; }
+  input[type=text], select, textarea { font:inherit; font-size:14px; padding:8px; border:1px solid var(--line); border-radius:8px; width:100%; }
+  .interim { color:var(--sub); font-style:italic; min-height:1.4em; margin-top:6px; font-size:14px; }
+  #timeline { list-style:none; margin:0; padding:0; max-height:46vh; overflow:auto; }
+  #timeline li { display:flex; gap:8px; padding:6px 4px; border-bottom:1px dashed var(--line); font-size:14px; align-items:flex-start; }
+  #timeline .t { color:var(--sub); font-variant-numeric:tabular-nums; min-width:62px; }
+  #timeline .k { min-width:20px; }
+  #timeline .x { margin-left:auto; border:none; background:none; color:#999; padding:0 4px; }
+  #timeline img { max-width:140px; border-radius:6px; display:block; }
+  #timeline [contenteditable] { outline:none; flex:1; }
+  #timeline [contenteditable]:focus { background:#fffbe6; }
+  .muted { color:var(--sub); font-size:13px; }
+  .warn { background:#fff4e5; color:#8a4b00; padding:8px; border-radius:8px; font-size:13px; margin-top:8px; }
+  #doc { min-height:300px; font-family:ui-monospace,"BIZ UDGothic",monospace; font-size:13.5px; line-height:1.6; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  details summary { cursor:pointer; color:var(--sub); font-size:13px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>記録アシスタント</h1>
+  <span id="recState" class="pill">待機中</span>
+  <span id="clock" class="pill">00:00</span>
+  <span id="aiState" class="pill">AI確認中…</span>
+  <span id="srState" class="pill"></span>
+</header>
+
+<main>
+  <!-- 左：入力（カメラ・マイク） -->
+  <div style="display:flex;flex-direction:column;gap:14px;">
+    <section>
+      <h2>カメラ</h2>
+      <video id="video" autoplay playsinline muted></video>
+      <div class="row">
+        <button id="btnCam">カメラ起動</button>
+        <button id="btnFlip" disabled>前後切替</button>
+        <button id="btnPhoto" disabled>📷 撮影</button>
+        <button id="btnVideo" disabled>🎥 録画</button>
+      </div>
+      <div class="muted" style="margin-top:6px">音声コマンド：「写真」「撮影」→撮影 ／「マーク」「重要」→★マーク</div>
+    </section>
+
+    <section>
+      <h2>記録</h2>
+      <div class="grid2">
+        <input id="title" type="text" placeholder="件名（例：朝の申し送り 3階）">
+        <select id="template"></select>
+      </div>
+      <div class="row">
+        <button id="btnRec" class="primary">● 記録開始</button>
+        <button id="btnMark">★ マーク</button>
+        <label class="muted"><input type="checkbox" id="keepAudio" checked> 音声も保存</label>
+      </div>
+      <div id="interim" class="interim"></div>
+      <div class="row">
+        <input id="note" type="text" placeholder="手入力メモ（Enterで追加）" style="flex:1">
+      </div>
+      <div id="srWarn" class="warn" hidden></div>
+    </section>
+  </div>
+
+  <!-- 右：タイムラインと文書 -->
+  <div style="display:flex;flex-direction:column;gap:14px;">
+    <section>
+      <h2>タイムライン <span class="muted">（文字はクリックで修正できます）</span></h2>
+      <ul id="timeline"></ul>
+      <div class="row">
+        <button id="btnClear">クリア</button>
+        <span class="muted" id="count"></span>
+      </div>
+    </section>
+
+    <section>
+      <h2>文書作成</h2>
+      <div class="row" style="margin-top:0">
+        <button id="btnGen" class="primary">📝 文書を作成</button>
+        <label class="muted"><input type="checkbox" id="localOnly"> AIを使わず簡易まとめ</label>
+        <span id="genState" class="muted"></span>
+      </div>
+      <div id="genWarn" class="warn" hidden></div>
+      <textarea id="doc" placeholder="ここに議事録・申し送りが作成されます。編集できます。" style="margin-top:8px"></textarea>
+      <div class="row">
+        <button id="btnSpeak">🔊 読み上げ</button>
+        <button id="btnCopy">コピー</button>
+        <button id="btnDl">.md 保存</button>
+        <button id="btnSave">💾 PCに記録を保存</button>
+        <span id="saveState" class="muted"></span>
+      </div>
+      <details style="margin-top:8px"><summary>プライバシーについて</summary>
+        <p class="muted">写真・音声・文書はこのPCの records フォルダに保存されます。文書作成でAIを使う場合、文字起こしと写真が Anthropic の API に送信されます。
+        ブラウザの音声認識（Chrome / Edge）は音声をブラウザ提供元のサーバーで処理します。個人情報を扱う場合は施設の規程に従ってください。</p>
+      </details>
+    </section>
+  </div>
+</main>
+
+<script>
+// ------------------------------------------------------------ 状態
+const $ = id => document.getElementById(id);
+const S = {
+  id: new Date().toISOString().replace(/[-:T]/g,'').slice(0,14),
+  timeline: [], photoNo: 0,
+  stream: null, facing: 'environment',
+  recording: false, startAt: 0, rec: null, audioRec: null, audioChunks: [],
+  videoRec: null, videoChunks: [],
+};
+const hhmmss = (d=new Date()) => d.toTimeString().slice(0,8);
+
+// ------------------------------------------------------------ タイムライン
+function add(kind, text='', extra={}) {
+  const item = { kind, time: hhmmss(), text, ...extra };
+  if (kind === 'photo') item.no = ++S.photoNo;
+  S.timeline.push(item); render(); return item;
+}
+function render() {
+  const ul = $('timeline'); ul.innerHTML = '';
+  const icon = { speech:'🗣', note:'✏️', mark:'★', photo:'📷', video:'🎥' };
+  S.timeline.forEach((it, i) => {
+    const li = document.createElement('li');
+    li.innerHTML = `<span class="t">${it.time}</span><span class="k">${icon[it.kind]||''}</span>`;
+    const body = document.createElement('div'); body.style.flex = '1';
+    if (it.kind === 'photo') {
+      body.innerHTML = `<b>写真${it.no}</b><img src="${it.image}">`;
+      const cap = document.createElement('div'); cap.contentEditable = true; cap.className='muted';
+      cap.textContent = it.text || ''; cap.dataset.ph = '説明を追加';
+      cap.oninput = () => it.text = cap.textContent; body.appendChild(cap);
+      if (!it.text) cap.textContent = '';
+    } else {
+      body.contentEditable = it.kind !== 'video'; body.textContent = it.text;
+      body.oninput = () => it.text = body.textContent;
+    }
+    const x = document.createElement('button'); x.className='x'; x.textContent='✕'; x.title='削除';
+    x.onclick = () => { S.timeline.splice(i,1); render(); };
+    li.append(body, x); ul.appendChild(li);
+  });
+  ul.scrollTop = ul.scrollHeight;
+  $('count').textContent = `${S.timeline.length} 件`;
+}
+
+// ------------------------------------------------------------ カメラ
+async function startCamera() {
+  if (S.stream) S.stream.getTracks().forEach(t => t.stop());
+  try {
+    S.stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: S.facing, width: { ideal: 1280 }, height: { ideal: 960 } }, audio: true });
+    $('video').srcObject = S.stream;
+    ['btnFlip','btnPhoto','btnVideo'].forEach(b => $(b).disabled = false);
+    $('btnCam').textContent = 'カメラ再起動';
+  } catch (e) { alert('カメラ／マイクを使えません: ' + e.message + '\n（http://localhost か https で開いてください）'); }
+}
+function takePhoto(caption='') {
+  const v = $('video'); if (!v.videoWidth) return;
+  const scale = Math.min(1, 1024 / Math.max(v.videoWidth, v.videoHeight));   // AI送信用に縮小
+  const c = document.createElement('canvas');
+  c.width = v.videoWidth * scale; c.height = v.videoHeight * scale;
+  c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+  add('photo', caption, { image: c.toDataURL('image/jpeg', 0.85) });
+  beep(1200, 0.08);
+}
+function toggleVideo() {
+  if (S.videoRec) { S.videoRec.stop(); return; }
+  S.videoChunks = [];
+  const r = new MediaRecorder(S.stream);
+  r.ondataavailable = e => e.data.size && S.videoChunks.push(e.data);
+  r.onstop = async () => {
+    const blob = new Blob(S.videoChunks, { type: r.mimeType });
+    const name = `video_${hhmmss().replace(/:/g,'')}.webm`;
+    await upload(blob, name);
+    add('video', `${name}（${Math.round(blob.size/1024)}KB）`);
+    S.videoRec = null; $('btnVideo').textContent = '🎥 録画'; $('btnVideo').classList.remove('rec');
+  };
+  r.start(1000); S.videoRec = r;
+  $('btnVideo').textContent = '■ 録画停止'; $('btnVideo').classList.add('rec');
+}
+async function upload(blob, name) {
+  try { await fetch(`/api/media?id=${S.id}&name=${name}`, { method:'POST', body: blob }); }
+  catch (e) { console.warn(e); }
+}
+
+// ------------------------------------------------------------ 音声認識
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+function setupSR() {
+  if (!SR) {
+    $('srState').textContent = '音声認識なし';
+    $('srWarn').hidden = false;
+    $('srWarn').textContent = 'このブラウザは音声認識に対応していません。Chrome または Edge を使ってください（メモ・撮影・録音は使えます）。';
+    return null;
+  }
+  $('srState').textContent = '音声認識OK';
+  const r = new SR(); r.lang = 'ja-JP'; r.continuous = true; r.interimResults = true;
+  r.onresult = ev => {
+    let interim = '';
+    for (let i = ev.resultIndex; i < ev.results.length; i++) {
+      const res = ev.results[i];
+      if (res.isFinal) handleFinal(res[0].transcript.trim()); else interim += res[0].transcript;
+    }
+    $('interim').textContent = interim;
+  };
+  r.onerror = e => { if (e.error !== 'no-speech' && e.error !== 'aborted') console.warn('SR', e.error); };
+  r.onend = () => { if (S.recording) try { r.start(); } catch {} };  // 自動的に途切れるので再開
+  return r;
+}
+function handleFinal(text) {
+  if (!text) return;
+  $('interim').textContent = '';
+  // 音声コマンド（短い発話のみ）
+  if (text.length <= 10) {
+    if (/写真|撮影|シャッター/.test(text)) { takePhoto(); return; }
+    if (/マーク|重要|ここ大事/.test(text)) { add('mark', '重要（音声）'); beep(800, .1); return; }
+  }
+  add('speech', text);
+}
+
+async function toggleRecord() {
+  if (!S.recording) {
+    if (!S.stream) await startCamera();
+    if (!S.stream) return;
+    S.recording = true; S.startAt = Date.now();
+    if (!S.rec) S.rec = setupSR();
+    try { S.rec && S.rec.start(); } catch {}
+    if ($('keepAudio').checked) {
+      S.audioChunks = [];
+      const aStream = new MediaStream(S.stream.getAudioTracks());
+      S.audioRec = new MediaRecorder(aStream);
+      S.audioRec.ondataavailable = e => e.data.size && S.audioChunks.push(e.data);
+      S.audioRec.onstop = () => upload(new Blob(S.audioChunks, { type: S.audioRec.mimeType }), `audio_${hhmmss().replace(/:/g,'')}.webm`);
+      S.audioRec.start(1000);
+    }
+    $('btnRec').textContent = '■ 記録停止'; $('btnRec').className = 'rec';
+    $('recState').textContent = '記録中'; $('recState').classList.add('on');
+    speak('記録を開始します');
+  } else {
+    S.recording = false;
+    try { S.rec && S.rec.stop(); } catch {}
+    if (S.audioRec && S.audioRec.state !== 'inactive') S.audioRec.stop();
+    $('btnRec').textContent = '● 記録再開'; $('btnRec').className = 'primary';
+    $('recState').textContent = '停止'; $('recState').classList.remove('on');
+    speak('記録を停止しました');
+  }
+}
+setInterval(() => {
+  if (!S.recording) return;
+  const s = Math.floor((Date.now() - S.startAt) / 1000);
+  $('clock').textContent = `${String(Math.floor(s/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
+}, 500);
+
+// ------------------------------------------------------------ スピーカー（音声フィードバック）
+function speak(text) {
+  if (!('speechSynthesis' in window)) return;
+  const wasRec = S.recording && S.rec;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text); u.lang = 'ja-JP'; u.rate = 1.1;
+  speechSynthesis.speak(u);
+}
+let actx;
+function beep(freq=1000, dur=0.1) {
+  actx = actx || new AudioContext();
+  const o = actx.createOscillator(), g = actx.createGain();
+  o.frequency.value = freq; g.gain.value = 0.15; o.connect(g); g.connect(actx.destination);
+  o.start(); o.stop(actx.currentTime + dur);
+}
+
+// ------------------------------------------------------------ 文書作成・保存
+async function generate() {
+  if (!S.timeline.length) { alert('記録がありません'); return; }
+  $('btnGen').disabled = true; $('genState').textContent = '作成中…（写真が多いと1分ほどかかります）'; $('genWarn').hidden = true;
+  try {
+    const r = await fetch('/api/minutes', { method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify(payload({ local: $('localOnly').checked })) });
+    const j = await r.json();
+    if (j.error) throw new Error(j.error);
+    $('doc').value = j.markdown;
+    $('genState').textContent = `作成：${j.engine}`;
+    if (j.warning) { $('genWarn').hidden = false; $('genWarn').textContent = j.warning; }
+    speak('文書ができました');
+  } catch (e) { $('genState').textContent = '失敗: ' + e.message; }
+  $('btnGen').disabled = false;
+}
+function payload(extra={}) {
+  return { id: S.id, title: $('title').value, template: $('template').value,
+    date: new Date().toLocaleString('ja-JP'), timeline: S.timeline, ...extra };
+}
+async function saveAll() {
+  $('saveState').textContent = '保存中…';
+  const r = await fetch('/api/save', { method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify(payload({ markdown: $('doc').value })) });
+  const j = await r.json();
+  $('saveState').textContent = j.id ? `保存しました（records/${j.id}）` : '保存失敗: ' + j.error;
+}
+
+// ESP32 スマートグラスから届いた写真を取り込む
+setInterval(async () => {
+  try {
+    const j = await (await fetch('/api/device/poll')).json();
+    j.photos.forEach(p => { add('photo', 'グラスから', { image: p.image }); beep(1200,.08); });
+  } catch {}
+}, 2000);
+
+// ------------------------------------------------------------ 初期化
+(async () => {
+  try {
+    const st = await (await fetch('/api/status')).json();
+    for (const [k, v] of Object.entries(st.templates)) $('template').add(new Option(v, k));
+    $('aiState').textContent = st.ai ? 'AI接続' : 'AI未接続（簡易まとめ）';
+    if (st.ai) $('aiState').classList.add('ai');
+  } catch { $('aiState').textContent = 'サーバー未接続'; }
+  if (!SR) setupSR(); else $('srState').textContent = '音声認識OK';
+})();
+
+$('btnCam').onclick = startCamera;
+$('btnFlip').onclick = () => { S.facing = S.facing === 'user' ? 'environment' : 'user'; startCamera(); };
+$('btnPhoto').onclick = () => takePhoto();
+$('btnVideo').onclick = toggleVideo;
+$('btnRec').onclick = toggleRecord;
+$('btnMark').onclick = () => { add('mark', '重要'); beep(800,.1); };
+$('note').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing && e.target.value.trim()) { add('note', e.target.value.trim()); e.target.value = ''; } };
+$('btnClear').onclick = () => { if (confirm('タイムラインを消去しますか？（保存済みの記録は残ります）')) { S.timeline = []; S.photoNo = 0; render(); } };
+$('btnGen').onclick = generate;
+$('btnSpeak').onclick = () => speak($('doc').value.replace(/[#*|\-]/g, ' '));
+$('btnCopy').onclick = () => navigator.clipboard.writeText($('doc').value);
+$('btnDl').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([$('doc').value], { type:'text/markdown' }));
+  a.download = `${$('title').value || '記録'}_${S.id}.md`; a.click();
+};
+$('btnSave').onclick = saveAll;
+render();
+</script>
+</body>
+</html>
