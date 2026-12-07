@@ -647,7 +647,7 @@ function setField(on) {
 //   グラス → 写真・ボタン操作（短押し=撮影 / 1秒=★ / 3秒=記録開始・停止）
 //   画面   → 記録状態（グラスの小型パネルに表示）
 const glassOn = () => $('glassLink').checked;
-let glassFresh = true;   // 連携オン直後・ページを開いた直後の最初の受信
+const STALE_MS = 10000;   // これより前のボタン操作は実行しない（画面を開く前にたまった操作で勝手に記録が始まらないように）
 async function pushDeviceState(msg) {
   if (!glassOn()) return;
   const marks = S.timeline.filter(i => i.kind === 'mark').length;
@@ -656,13 +656,12 @@ async function pushDeviceState(msg) {
   try { await fetch('/api/device/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(st) }); } catch {}
 }
 setInterval(async () => {
-  if (!glassOn() || document.visibilityState !== 'visible') return;
+  if (!glassOn()) return;   // 画面が裏にあっても受け取る（スマホをポケットに入れて使うため）
   try {
     const j = await (await fetch('/api/device/poll')).json();
     (j.photos || []).forEach(p => { add('photo', 'グラスから', { image: p.image }); beep(1200, .08); pushDeviceState('PHOTO'); });
-    // 連携を始める前にたまっていたボタン操作は実行しない（勝手に記録が始まらないように）
-    const fresh = glassFresh; glassFresh = false;
-    for (const c of fresh ? [] : j.commands || []) {
+    for (const c of j.commands || []) {
+      if (c.ts && Math.abs(Date.now() - c.ts) > STALE_MS) continue;
       if (c.cmd === 'mark') addMark('重要（グラス）');
       else if (c.cmd === 'toggle') toggleRecord();
       else if (c.cmd === 'photo') takePhoto();
@@ -701,7 +700,6 @@ $('btnNextCheck').onclick = nextCheck;
 $('histQ').oninput = filterHistory;
 $('glassLink').onchange = () => {
   localStorage.setItem('kiroku.glass', glassOn() ? '1' : '');
-  glassFresh = true;
   $('glassState').hidden = !glassOn(); $('glassState').textContent = '👓 グラス';
   if (glassOn()) pushDeviceState('READY');
 };

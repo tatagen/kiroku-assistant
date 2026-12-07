@@ -90,8 +90,11 @@ class ServerTest(unittest.TestCase):
         self.call("/api/device/command", {"cmd": "toggle"})
         with self.assertRaises(urllib.error.HTTPError):
             self.call("/api/device/command", {"cmd": "rm -rf"})
-        cmds = [c["cmd"] for c in self.call("/api/device/poll")["commands"]]
-        self.assertEqual(cmds, ["mark", "toggle"])
+        got = self.call("/api/device/poll")["commands"]
+        self.assertEqual([c["cmd"] for c in got], ["mark", "toggle"])
+        # 画面は ts（ミリ秒）を見て古い操作を捨てるので、受け付けた時刻が入っていること
+        import time
+        self.assertTrue(all(abs(c["ts"] / 1000 - time.time()) < 5 for c in got))
         self.call("/api/device/state", {"rec": True, "elapsed": 75, "photos": 2, "marks": 1, "msg": "REC"})
         # グラスは "rec":true を文字列検索するので、空白なしのJSONであること
         with urllib.request.urlopen(self.base + "/api/device/state") as r:

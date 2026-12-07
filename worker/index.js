@@ -189,7 +189,7 @@ export class DeviceHub extends DurableObject {
   }
   async pushCommand(cmd, time) {
     const cmds = (await this.ctx.storage.get("cmds")) || [];
-    cmds.push({ cmd, time });
+    cmds.push({ cmd, time, ts: Date.now() });
     await this.ctx.storage.put("cmds", cmds.slice(-20));
   }
   async poll() {

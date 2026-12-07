@@ -326,7 +326,7 @@ class Handler(SimpleHTTPRequestHandler):
                 if cmd not in ("mark", "toggle", "photo"):
                     return self._json({"error": "unknown command"}, 400)
                 with _device_lock:
-                    _device_cmds.append({"cmd": cmd, "time": dt.datetime.now().strftime("%H:%M:%S")})
+                    _device_cmds.append({"cmd": cmd, "time": dt.datetime.now().strftime("%H:%M:%S"), "ts": int(time.time() * 1000)})
                 return self._json({"ok": True})
 
             if u.path == "/api/device/photo":  # ESP32 などから JPEG をそのまま POST
