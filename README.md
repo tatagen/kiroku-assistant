@@ -48,8 +48,23 @@ $env:ANTHROPIC_API_KEY = "（Claude Console で作ったキー）"
 ## 使い方
 1. 「カメラ起動」でカメラとマイクを許可する
 2. 件名とテンプレートを選び、「● 記録開始」を押す → 話した内容がタイムラインに入る
-3. 「写真」「マーク」と話すと、手を使わずに撮影・マークできる（グラスで使う前提）
-4. 「📝 文書を作成」→ 内容を確認・修正 →「💾 PCに記録を保存」（records/日時/ に保存）
+   - 会議などでは「話者」をA〜Dに切り替えると、発言者を区別して記録できる
+3. 手を使わない操作（音声コマンド。10文字以内の短い発話）
+   - 「写真」「撮影」→ 撮影 ／「マーク」「重要」→ ★マーク
+   - 「記録終了」「ストップ」→ 記録停止 ／「まとめて」「議事録作って」→ 文書作成
+4. 「📝 文書を作成」→ 内容を確認・修正 →「💾 記録を保存」
+5. 「📂 過去の記録」から保存した記録を開き直し、追記・文書の作り直しができる
+
+### 現場向けの安全策
+- 記録中の内容はブラウザに自動保存。再読み込みや電池切れのあとに開くと復元を確認する
+- 記録中は画面が消えない（Wake Lock）
+- 読み上げ中は音声認識を止め、自分の案内音声を記録しない
+- 記録停止時に話し途中の内容も取りこぼさない
+
+## テスト
+```powershell
+C:\Users\User\.sgvenv\Scripts\python.exe -X utf8 -m unittest discover tests
+```
 
 ## スマホで使う場合
 スマホのブラウザは、https でないとカメラが使えない。
@@ -57,7 +72,13 @@ $env:ANTHROPIC_API_KEY = "（Claude Console で作ったキー）"
    `openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 365 -subj "/CN=kiroku"`
 2. `python server.py --https` → スマホで `https://<PCのIPアドレス>:8443`（警告が出たら続行）
 
-## ESP32 グラスの接続（予定）
+## ESP32 グラスの接続
+試作ファームウェア: [firmware/glass_cam/glass_cam.ino](firmware/glass_cam/glass_cam.ino)（ESP32-CAM 用）
+1. `secrets.example.h` を `secrets.h` にコピーし、Wi-Fi・サーバーURL・パスワードを書く
+2. Arduino IDE でボード「AI Thinker ESP32-CAM」を選んで書き込む
+3. ボタンで撮影 → 記録アシスタントの画面に「グラスから」の写真が入る。ピエゾで成功／失敗を知らせる
+
+### 仕組み
 - ESP32-CAM 等で撮った JPEG を `POST http://<PC>:8000/api/device/photo`（本文は JPEG そのまま）
 - ボタン → 撮影、ピエゾ → 撮影完了・記録開始の通知音、小型パネル → 記録中表示
 - マイク音声は初めのうちは PC/スマホ側で拾う（ESP32 で音声をストリームするのは後の段階）

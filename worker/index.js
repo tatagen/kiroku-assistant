@@ -35,7 +35,7 @@ function sourceText(data) {
   return (data.timeline || []).map((i) => {
     const t = i.time || "";
     switch (i.kind) {
-      case "speech": return `[${t}] 発言: ${i.text || ""}`;
+      case "speech": return `[${t}] 発言${i.speaker ? `（話者${i.speaker}）` : ""}: ${i.text || ""}`;
       case "note": return `[${t}] メモ: ${i.text || ""}`;
       case "mark": return `[${t}] ★マーク: ${i.text || "重要"}`;
       case "photo": return `[${t}] 写真${i.no ?? ""}を撮影 ${i.text || ""}`.trimEnd();
@@ -110,6 +110,8 @@ function generateLocal(data) {
 }
 
 // ---------------------------------------------------------------- 保存（Workers KV）
+const MIME = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", webm: "video/webm",
+  mp4: "video/mp4", ogg: "audio/ogg", json: "application/json; charset=utf-8", md: "text/markdown; charset=utf-8" };
 const KV_MAX = 25 * 1024 * 1024; // KV の1件あたり上限
 async function put(env, key, value, metadata, ttl) {
   const size = typeof value === "string" ? new TextEncoder().encode(value).length : value.byteLength;
@@ -143,7 +145,8 @@ async function saveSession(data, env) {
     tl.push(item);
   }
   const { timeline, ...meta } = data;
-  await put(env, `records/${sid}/record.json`, JSON.stringify({ ...meta, timeline: tl }, null, 2));
+  await put(env, `records/${sid}/record.json`, JSON.stringify({ ...meta, timeline: tl }, null, 2),
+    { title: meta.title || "", template: meta.template || "", date: meta.date || "", items: tl.length });
   if (data.markdown)
     await put(env, `records/${sid}/document.md`, data.markdown);
   return sid;
@@ -169,6 +172,32 @@ export default {
           await env.RECORDS.delete(k.name);
         }
         return json({ photos });
+      }
+      if (req.method === "GET" && p === "/api/records") {
+        const records = [];
+        let cursor;
+        do {
+          const l = await env.RECORDS.list({ prefix: "records/", cursor });
+          for (const k of l.keys)
+            if (k.name.endsWith("/record.json")) records.push({ id: k.name.split("/")[1], ...(k.metadata || {}) });
+          cursor = l.list_complete ? null : l.cursor;
+        } while (cursor);
+        records.sort((a, b) => (a.id < b.id ? 1 : -1));
+        return json({ records });
+      }
+      const rm = /^\/api\/records\/([0-9A-Za-z_-]+)(?:\/([0-9A-Za-z_.-]+))?$/.exec(p);
+      if (req.method === "GET" && rm) {
+        if (rm[2]) {
+          const buf = await env.RECORDS.get(`records/${rm[1]}/${rm[2]}`, "arrayBuffer");
+          if (!buf) return json({ error: "not found" }, 404);
+          return new Response(buf, { headers: { "Content-Type": MIME[rm[2].split(".").pop()] || "application/octet-stream" } });
+        }
+        const rec = await env.RECORDS.get(`records/${rm[1]}/record.json`, "json");
+        if (!rec) return json({ error: "not found" }, 404);
+        for (const it of rec.timeline || []) if (it.file) it.url = `/api/records/${rm[1]}/${it.file}`;
+        const l = await env.RECORDS.list({ prefix: `records/${rm[1]}/` });
+        rec.media = l.keys.map((k) => k.name.split("/").pop()).filter((n) => /\.(webm|mp4|ogg)$/.test(n));
+        return json(rec);
       }
       if (req.method === "POST" && p === "/api/minutes") {
         const data = await req.json();

@@ -60,7 +60,8 @@ def build_source_text(data: dict) -> str:
         t = item.get("time", "")
         kind = item.get("kind")
         if kind == "speech":
-            lines.append(f"[{t}] 発言: {item.get('text','')}")
+            who = f"（話者{item['speaker']}）" if item.get("speaker") else ""
+            lines.append(f"[{t}] 発言{who}: {item.get('text','')}")
         elif kind == "note":
             lines.append(f"[{t}] メモ: {item.get('text','')}")
         elif kind == "mark":
@@ -182,7 +183,7 @@ class Handler(SimpleHTTPRequestHandler):
         super().__init__(*a, directory=str(STATIC), **kw)
 
     def log_message(self, fmt, *args):
-        if "/api/device/poll" not in (args[0] if args else ""):
+        if "/api/device/poll" not in str(args[0] if args else ""):
             super().log_message(fmt, *args)
 
     def _json(self, obj, code=200):
@@ -205,6 +206,41 @@ class Handler(SimpleHTTPRequestHandler):
                 items = list(_device_photos)
                 _device_photos.clear()
             return self._json({"photos": items})
+        if u.path == "/api/records":  # 保存済み記録の一覧（新しい順）
+            out = []
+            for d in sorted(RECORDS.iterdir(), reverse=True):
+                f = d / "record.json"
+                if f.is_file():
+                    try:
+                        m = json.loads(f.read_text(encoding="utf-8"))
+                    except ValueError:
+                        continue
+                    out.append({"id": d.name, "title": m.get("title", ""), "template": m.get("template", ""),
+                                "date": m.get("date", ""), "items": len(m.get("timeline", []))})
+            return self._json({"records": out})
+        m = re.fullmatch(r"/api/records/([0-9A-Za-z_\-]+)(?:/([0-9A-Za-z_.\-]+))?", u.path)
+        if m:
+            d = RECORDS / m.group(1)
+            if m.group(2):  # 写真・音声などのファイル
+                f = d / m.group(2)
+                if not f.is_file():
+                    return self._json({"error": "not found"}, 404)
+                body = f.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", self.guess_type(str(f)))
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            f = d / "record.json"
+            if not f.is_file():
+                return self._json({"error": "not found"}, 404)
+            rec = json.loads(f.read_text(encoding="utf-8"))
+            for it in rec.get("timeline", []):
+                if it.get("file"):
+                    it["url"] = f"/api/records/{m.group(1)}/{it['file']}"
+            rec["media"] = sorted(p.name for p in d.iterdir() if p.suffix in (".webm", ".mp4", ".ogg"))
+            return self._json(rec)
         return super().do_GET()
 
     def do_POST(self):

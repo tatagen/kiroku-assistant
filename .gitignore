@@ -7,3 +7,4 @@ key.pem
 __pycache__/
 *.log
 .claude/settings.local.json
+firmware/**/secrets.h
