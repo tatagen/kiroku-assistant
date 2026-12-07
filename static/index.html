@@ -54,12 +54,44 @@
   #histList li:hover { background:#f4f7fb; }
   #toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:#333; color:#fff; padding:8px 14px; border-radius:8px; font-size:14px; opacity:0; transition:opacity .2s; pointer-events:none; z-index:20; }
   #toast.show { opacity:.92; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#0f1318; --card:#171c23; --ink:#e7ebf0; --sub:#9aa5b4; --line:#2a313b; }
+    button, input[type=text], select, textarea { background:#1d232b; color:var(--ink); }
+    button:hover { background:#252c36; } .pill { background:#232a33; } #timeline .spk { background:#1e3352; color:#a8c7fa; }
+    #histList li:hover { background:#1d232b; } .warn { background:#3a2a10; color:#ffd8a8; }
+    #timeline [contenteditable]:focus { background:#2b2a1d; }
+  }
+  .chips { display:flex; gap:6px; flex-wrap:wrap; margin-top:8px; }
+  .chips button { font-size:13px; padding:6px 10px; border-radius:99px; }
+  .kbd { font-family:ui-monospace,monospace; font-size:11px; border:1px solid var(--line); border-radius:4px; padding:0 4px; }
+  #histTools { display:flex; gap:8px; padding:8px 14px; border-bottom:1px solid var(--line); }
+  #histList li { display:flex; gap:8px; align-items:center; }
+  #histList li .main { flex:1; min-width:0; }
+  /* 現場モード：大きな文字・ボタン、暗い背景。片手・離れた位置からでも読める */
+  #field { position:fixed; inset:0; z-index:30; background:#0b0f14; color:#f3f6fa; display:flex; flex-direction:column; padding:14px; gap:12px; }
+  #field[hidden] { display:none; }
+  #field { overflow:auto; }
+  #field .ftop { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+  @media (max-width: 480px) { #fVideo { display:none; } #fExit { margin-left:auto; } #fClock { font-size:32px; } }
+  #fState { font-size:26px; font-weight:800; padding:4px 14px; border-radius:10px; background:#26303c; }
+  #fState.on { background:#d93025; animation:blink 1.6s infinite; }
+  #fClock { font-size:40px; font-weight:700; font-variant-numeric:tabular-nums; }
+  #fVideo { width:120px; aspect-ratio:4/3; object-fit:cover; border-radius:8px; background:#222; margin-left:auto; }
+  #fExit { background:#26303c; color:#fff; border-color:#3a4654; }
+  #fLines { flex:1; overflow:auto; font-size:22px; line-height:1.5; display:flex; flex-direction:column; justify-content:flex-end; gap:6px; }
+  #fLines div { opacity:.55; } #fLines div:last-child { opacity:1; }
+  #fInterim { font-size:20px; color:#9fb3c8; min-height:1.5em; font-style:italic; }
+  #field .chips button { font-size:17px; padding:10px 14px; background:#1d2631; color:#fff; border-color:#344150; }
+  #field .fbtns { display:grid; grid-template-columns:2fr 1fr 1fr; gap:10px; }
+  #field .fbtns button { font-size:24px; font-weight:700; padding:22px 8px; border-radius:14px; background:#26303c; color:#fff; border:none; }
+  #fRec.primary { background:#1f6feb; } #fRec.rec { background:#d93025; } #fMark { background:#8a6d00 !important; }
   /* スマホ：記録ボタンを画面下に固定 */
   #fab { display:none; }
   @media (max-width: 860px) {
     #fab { display:flex; position:fixed; left:0; right:0; bottom:0; gap:8px; padding:10px; background:var(--card); border-top:1px solid var(--line); z-index:6; }
     #fab button { flex:1; font-size:16px; padding:12px 6px; }
     #toast { bottom:84px; }
+    body.fieldmode #fab { display:none; }
   }
 </style>
 </head>
@@ -70,7 +102,11 @@
   <span id="clock" class="pill">00:00</span>
   <span id="aiState" class="pill">AI確認中…</span>
   <span id="srState" class="pill"></span>
+  <span id="glassState" class="pill" hidden>👓 グラス</span>
+  <span id="userState" class="pill" hidden></span>
+  <span id="retState" class="pill" hidden></span>
   <span class="sp"></span>
+  <button id="btnField" class="small primary" title="キー: F">🔆 現場モード</button>
   <button id="btnNew" class="small">＋ 新しい記録</button>
   <button id="btnHist" class="small">📂 過去の記録</button>
 </header>
@@ -87,11 +123,21 @@
         <button id="btnPhoto" disabled>📷 撮影</button>
         <button id="btnVideo" disabled>🎥 録画</button>
       </div>
+      <div class="row">
+        <label class="muted"><input type="checkbox" id="glassLink"> 👓 スマートグラスと連携（グラスのボタン・小型パネルを使う）</label>
+      </div>
       <details style="margin-top:8px"><summary>音声コマンド一覧</summary>
         <div class="muted" style="line-height:1.8">
           「写真」「撮影」→ 撮影　／　「マーク」「重要」→ ★マーク<br>
           「記録終了」「ストップ」→ 記録停止　／　「まとめて」「議事録作って」→ 文書作成<br>
           ※ 10文字以内の短い発話だけをコマンドとして扱います
+        </div>
+      </details>
+      <details style="margin-top:4px"><summary>キーボード・リモコン操作</summary>
+        <div class="muted" style="line-height:1.9">
+          <span class="kbd">Space</span>/<span class="kbd">R</span> 記録開始・停止　<span class="kbd">P</span>/<span class="kbd">↑</span> 撮影　<span class="kbd">M</span>/<span class="kbd">↓</span> ★マーク　<span class="kbd">F</span> 現場モード<br>
+          ページめくり用のBluetoothリモコン（↑↓キーを送るもの）で、手を使わずに撮影・マークできます。<br>
+          グラスのボタン：短く押す＝撮影　1秒押す＝★マーク　3秒押す＝記録開始・停止
         </div>
       </details>
     </section>
@@ -116,6 +162,7 @@
       <div class="row">
         <input id="note" type="text" placeholder="手入力メモ（Enterで追加）" style="flex:1">
       </div>
+      <div id="chips" class="chips" title="押すと項目名つきでメモを追加"></div>
       <div id="srWarn" class="warn" hidden></div>
     </section>
   </div>
@@ -137,7 +184,14 @@
         <button id="btnGen" class="primary">📝 文書を作成</button>
         <label class="muted"><input type="checkbox" id="localOnly"> AIを使わず簡易まとめ</label>
         <span id="genState" class="muted"></span>
+        <button id="btnNextCheck" class="small" hidden>次の【要確認】へ ▶</button>
       </div>
+      <div class="row">
+        <label class="muted"><input type="checkbox" id="mask" checked> 氏名（〜さん・様など）と電話番号を伏せてAIに送る</label>
+      </div>
+      <details style="margin-top:6px"><summary>AIへの追加指示（任意）</summary>
+        <input id="instr" type="text" style="margin-top:6px" placeholder="例：家族への説明用にやさしい言葉で／ToDoは担当者ごとにまとめて／300字以内">
+      </details>
       <div id="genWarn" class="warn" hidden></div>
       <textarea id="doc" placeholder="ここに議事録・申し送りが作成されます。編集できます。" style="margin-top:8px"></textarea>
       <div class="row">
@@ -148,7 +202,7 @@
         <span id="saveState" class="muted"></span>
       </div>
       <details style="margin-top:8px"><summary>プライバシーについて</summary>
-        <p class="muted">写真・音声・文書は記録の保存先（PC版は records フォルダ、Cloudflare版は KV）に保存されます。文書作成でAIを使う場合、文字起こしと写真が Anthropic の API に送信されます。
+        <p class="muted">「伏せてAIに送る」をオンにすると、「田中さん」「090-…」のような部分を〔人物1〕〔電話1〕に置き換えてからAIに送り、できた文書でこの端末上で元に戻します（写真はそのまま送られます。名前の判定は完全ではありません）。<br>写真・音声・文書は記録の保存先（PC版は records フォルダ、Cloudflare版は KV）に保存されます。文書作成でAIを使う場合、文字起こしと写真が Anthropic の API に送信されます。
         ブラウザの音声認識（Chrome / Edge）は音声をブラウザ提供元のサーバーで処理します。個人情報を扱う場合は施設の規程に従ってください。</p>
       </details>
     </section>
@@ -161,8 +215,25 @@
   <button id="fabMark">★</button>
 </div>
 
+<div id="field" hidden>
+  <div class="ftop">
+    <span id="fState">待機中</span><span id="fClock">00:00</span>
+    <video id="fVideo" autoplay playsinline muted></video>
+    <button id="fExit">✕ 通常画面</button>
+  </div>
+  <div id="fLines"></div>
+  <div id="fInterim"></div>
+  <div id="fChips" class="chips"></div>
+  <div class="fbtns">
+    <button id="fRec" class="primary">● 記録開始</button>
+    <button id="fPhoto">📷 撮影</button>
+    <button id="fMark">★ 重要</button>
+  </div>
+</div>
+
 <dialog id="hist">
   <div class="hd"><h2>過去の記録</h2><button id="histClose" class="small">閉じる</button></div>
+  <div id="histTools"><input id="histQ" type="text" placeholder="件名・日付・作成者で検索"></div>
   <ul id="histList"></ul>
 </dialog>
 
@@ -215,13 +286,20 @@ function render() {
   });
   ul.scrollTop = ul.scrollHeight;
   $('count').textContent = `${S.timeline.length} 件`;
+  // 現場モード：直近の発言・メモを大きく表示
+  const fl = $('fLines'); fl.innerHTML = '';
+  for (const it of S.timeline.slice(-5)) {
+    const d = document.createElement('div');
+    d.textContent = `${icon[it.kind] || ''} ${it.kind === 'photo' ? '写真' + it.no : it.text}`;
+    fl.appendChild(d);
+  }
 }
 
 // ------------------------------------------------------------ 自動保存（ブラウザ内。再読み込みや電池切れ対策）
 let saveTimer;
 function changed() { S.saved = false; clearTimeout(saveTimer); saveTimer = setTimeout(autosave, 800); }
 function snapshot() {
-  return { id: S.id, title: $('title').value, template: $('template').value, doc: $('doc').value,
+  return { id: S.id, title: $('title').value, template: $('template').value, doc: $('doc').value, instr: $('instr').value,
     timeline: S.timeline, photoNo: S.photoNo, savedAt: Date.now() };
 }
 function autosave() {
@@ -245,12 +323,13 @@ function loadInto(d) {
   S.id = d.id || newId(); S.timeline = d.timeline || []; S.photoNo = d.photoNo || S.timeline.filter(i => i.kind === 'photo').length;
   $('title').value = d.title || ''; $('doc').value = d.doc ?? d.markdown ?? '';
   if (d.template) $('template').value = d.template;
-  render();
+  $('instr').value = d.instr || d.instructions || '';
+  renderChips(); render(); updateCheckCount();
 }
 function resetSession() {
   if (S.recording) toggleRecord();
-  S.id = newId(); S.timeline = []; S.photoNo = 0;
-  $('title').value = ''; $('doc').value = ''; $('genState').textContent = ''; $('saveState').textContent = '';
+  S.id = newId(); S.timeline = []; S.photoNo = 0; $('fClock').textContent = '00:00';
+  $('title').value = ''; $('instr').value = ''; updateCheckCount(); $('doc').value = ''; $('genState').textContent = ''; $('saveState').textContent = '';
   localStorage.removeItem('kiroku.draft'); render(); S.saved = true; S.elapsed = 0; $('clock').textContent = '00:00';
 }
 
@@ -261,7 +340,7 @@ async function startCamera() {
     S.stream = await navigator.mediaDevices.getUserMedia({
       video: { facingMode: S.facing, width: { ideal: 1280 }, height: { ideal: 960 } },
       audio: { echoCancellation: true, noiseSuppression: true } });
-    $('video').srcObject = S.stream;
+    $('video').srcObject = S.stream; $('fVideo').srcObject = S.stream;
     ['btnFlip','btnPhoto','btnVideo'].forEach(b => $(b).disabled = false);
     $('btnCam').textContent = 'カメラ再起動';
     return true;
@@ -280,7 +359,7 @@ async function takePhoto(caption = '') {
   c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
   add('photo', caption, { image: c.toDataURL('image/jpeg', 0.85) });
   v.style.outline = '4px solid #fff'; setTimeout(() => v.style.outline = '', 150);
-  beep(1200, 0.08);
+  beep(1200, 0.08); pushDeviceState('PHOTO');
 }
 function toggleVideo() {
   if (S.videoRec) { S.videoRec.stop(); return; }
@@ -320,7 +399,7 @@ function setupSR() {
       const res = ev.results[i];
       if (res.isFinal) handleFinal(res[0].transcript.trim()); else interim += res[0].transcript;
     }
-    $('interim').textContent = interim;
+    $('interim').textContent = $('fInterim').textContent = interim;
   };
   r.onerror = e => {
     if (e.error === 'not-allowed') { $('srWarn').hidden = false; $('srWarn').textContent = 'マイクの使用が許可されていません。'; }
@@ -331,10 +410,10 @@ function setupSR() {
 }
 function handleFinal(text) {
   if (!text || S.speaking) return;
-  $('interim').textContent = '';
+  $('interim').textContent = $('fInterim').textContent = '';
   if (text.length <= 10) {   // 短い発話だけ音声コマンドとして扱う
     if (/写真|撮影|シャッター/.test(text)) { takePhoto(); return; }
-    if (/マーク|重要|ここ大事/.test(text)) { add('mark', '重要（音声）'); beep(800, .1); return; }
+    if (/マーク|重要|ここ大事/.test(text)) { addMark('重要（音声）'); return; }
     if (/記録終了|ストップ|停止/.test(text)) { toggleRecord(); return; }
     if (/まとめて|議事録作って|文書作って/.test(text)) { generate(); return; }
   }
@@ -372,14 +451,17 @@ async function toggleRecord() {
   }
 }
 function setRecUI(on) {
-  for (const b of [$('btnRec'), $('fabRec')]) { b.textContent = on ? '■ 記録停止' : '● 記録開始'; b.className = on ? 'rec' : 'primary'; }
-  $('recState').textContent = on ? '記録中' : '停止'; $('recState').classList.toggle('on', on);
+  for (const b of [$('btnRec'), $('fabRec'), $('fRec')]) { b.textContent = on ? '■ 記録停止' : '● 記録開始'; b.className = on ? 'rec' : 'primary'; }
+  for (const el of [$('recState'), $('fState')]) { el.textContent = on ? '● 記録中' : '停止中'; el.classList.toggle('on', on); }
+  pushDeviceState(on ? 'REC' : 'STOP');
 }
+const elapsedSec = () => Math.floor((S.elapsed + (S.recording ? Date.now() - S.startAt : 0)) / 1000);
 setInterval(() => {
   if (!S.recording) return;
-  const s = Math.floor((S.elapsed + Date.now() - S.startAt) / 1000);
-  $('clock').textContent = s >= 3600 ? `${Math.floor(s/3600)}:${pad(Math.floor(s/60)%60)}:${pad(s%60)}` : `${pad(Math.floor(s/60))}:${pad(s%60)}`;
-}, 500);
+  const s = elapsedSec();
+  $('clock').textContent = $('fClock').textContent = s >= 3600 ? `${Math.floor(s/3600)}:${pad(Math.floor(s/60)%60)}:${pad(s%60)}` : `${pad(Math.floor(s/60))}:${pad(s%60)}`;
+  if (s % 15 === 0) pushDeviceState();   // グラスの時計ずれを直す
+}, 1000);
 document.addEventListener('visibilitychange', async () => {   // 画面復帰時にWake Lockを取り直す
   if (S.recording && document.visibilityState === 'visible') try { S.wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
 });
@@ -414,14 +496,22 @@ async function generate() {
   const t0 = Date.now();
   const tick = setInterval(() => $('genState').textContent = `作成中… ${Math.round((Date.now() - t0) / 1000)}秒`, 500);
   try {
-    const timeline = await Promise.all(S.timeline.map(async it =>   // 過去の記録の写真もAIに送れる形にする
+    let timeline = await Promise.all(S.timeline.map(async it =>   // 過去の記録の写真もAIに送れる形にする
       it.kind === 'photo' && !it.image && it.url ? { ...it, image: await toDataURL(it.url) } : it));
+    const mk = makeMasker(), useMask = $('mask').checked && !$('localOnly').checked;
+    const body = payload({ timeline, local: $('localOnly').checked, instructions: $('instr').value });
+    if (useMask) {   // 氏名・電話番号を伏せてから送り、戻ってきた文書で元に戻す
+      body.title = mk.mask(body.title); body.instructions = mk.mask(body.instructions);
+      body.timeline = timeline.map(it => ({ ...it, text: mk.mask(it.text) }));
+    }
     const r = await fetch('/api/minutes', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload({ timeline, local: $('localOnly').checked })) });
+      body: JSON.stringify(body) });
     const j = await r.json();
     if (j.error) throw new Error(j.error);
-    $('doc').value = j.markdown; changed();
-    $('genState').textContent = `作成：${j.engine}（${Math.round((Date.now() - t0) / 1000)}秒）`;
+    $('doc').value = useMask ? mk.unmask(j.markdown) : j.markdown; changed();
+    const n = updateCheckCount();
+    $('genState').textContent = `作成：${j.engine}（${Math.round((Date.now() - t0) / 1000)}秒）`
+      + (useMask && mk.count() ? `・伏せ字${mk.count()}件` : '') + (n ? `・要確認 ${n}箇所` : '');
     if (j.warning) { $('genWarn').hidden = false; $('genWarn').textContent = j.warning; }
     speak('文書ができました');
   } catch (e) { $('genState').textContent = '失敗: ' + e.message; }
@@ -458,12 +548,22 @@ async function openHistory() {
     ul.innerHTML = records.length ? '' : '<li class="muted">保存された記録はまだありません</li>';
     for (const r of records) {
       const li = document.createElement('li');
-      li.innerHTML = `<b></b><div class="muted"></div>`;
+      li.innerHTML = `<div class="main"><b></b><div class="muted"></div></div><button class="small">削除</button>`;
       li.querySelector('b').textContent = r.title || '（無題）';
-      li.querySelector('div').textContent = `${r.date || r.id}・${tplName[r.template] || ''}・${r.items ?? 0}件`;
-      li.onclick = () => openRecord(r.id);
+      const info = `${r.date || r.id}・${tplName[r.template] || ''}・${r.items ?? 0}件${r.author ? '・作成：' + r.author : ''}`;
+      li.querySelector('.muted').textContent = info;
+      li.dataset.q = `${r.title} ${info}`.toLowerCase();
+      li.querySelector('.main').onclick = () => openRecord(r.id);
+      li.querySelector('button').onclick = async () => {
+        if (!confirm(`「${r.title || '（無題）'}」を写真・音声ごと完全に削除します。元に戻せません。削除しますか？`)) return;
+        const j = await (await fetch(`/api/records/${r.id}`, { method: 'DELETE' })).json();
+        if (j.error) { toast('削除できません: ' + j.error); return; }
+        li.remove(); toast('削除しました');
+        if (r.id === S.id) S.saved = false;
+      };
       ul.appendChild(li);
     }
+    filterHistory();
   } catch (e) { ul.innerHTML = `<li class="muted">読み込めませんでした: ${e.message}</li>`; }
 }
 async function openRecord(id) {
@@ -478,13 +578,94 @@ async function openRecord(id) {
   render(); S.saved = true; $('hist').close(); toast('記録を開きました');
 }
 
-// ESP32 スマートグラスから届いた写真を取り込む
+function filterHistory() {
+  const q = $('histQ').value.trim().toLowerCase();
+  for (const li of $('histList').children) if (li.dataset.q !== undefined) li.hidden = q && !li.dataset.q.includes(q);
+}
+
+// ------------------------------------------------------------ ★マーク・クイック入力
+function addMark(text = '重要') { add('mark', text); beep(800, .1); pushDeviceState('MARK'); }
+const CHIPS = {
+  care: ['体温', '血圧', '脈拍', 'SpO2', '食事量', '水分量', '排泄', '服薬済', '睡眠', '皮膚・褥瘡', '家族連絡'],
+  meeting: ['決定', 'ToDo', '保留', '次回までに'],
+  phone: ['相手の氏名', '所属', '連絡先', '用件', '折り返し要'],
+  work: ['作業開始', '作業完了', '点検OK', '異常あり', '使用物品', 'ヒヤリハット'],
+};
+function renderChips() {
+  for (const box of [$('chips'), $('fChips')]) {
+    box.innerHTML = '';
+    for (const c of CHIPS[$('template').value] || []) {
+      const b = document.createElement('button'); b.textContent = c;
+      b.onclick = () => {
+        const v = prompt(`${c}（値や内容。空欄のままOKなら項目名だけ記録）`, '');
+        if (v === null) return;
+        add('note', v.trim() ? `${c}：${v.trim()}` : c); beep(1000, .05);
+      };
+      box.appendChild(b);
+    }
+  }
+}
+
+// ------------------------------------------------------------ 【要確認】の箇所へ移動
+function updateCheckCount() {
+  const n = ($('doc').value.match(/【要確認】/g) || []).length;
+  $('btnNextCheck').hidden = !n; $('btnNextCheck').textContent = `次の【要確認】へ ▶（${n}）`;
+  return n;
+}
+function nextCheck() {
+  const d = $('doc'), key = '【要確認】';
+  let i = d.value.indexOf(key, d.selectionEnd);
+  if (i < 0) i = d.value.indexOf(key);
+  if (i < 0) return;
+  d.focus(); d.setSelectionRange(i, i + key.length);
+  const line = d.value.slice(0, i).split('\n').length;   // 該当行が見える位置までスクロール
+  d.scrollTop = Math.max(0, (line - 3) * parseFloat(getComputedStyle(d).lineHeight || 20));
+}
+
+// ------------------------------------------------------------ 伏せ字（AIに送る前に氏名・電話番号を置き換え、戻ってきたら元に戻す）
+const NOT_NAMES = new Set(('母 父 兄 姉 弟 妹 奥 娘 息子 皆 客 患者 利用者 入居者 看護師 介護士 医師 先生 家族 担当 主治医 職員 相手 先方 子 孫 様子 先輩 後輩 上司 部長 課長 係長 社長 店長 主任 師長 婦長 ' +
+  '旦那 主人 奥様 赤ちゃん 爺 婆 皆様 業者 運転手 受付 隣 本人 御本人 当事者 管理者 責任者 薬剤師 理学療法士 作業療法士 ケアマネ 相談員').split(' '));
+function makeMasker() {
+  const map = new Map(); let np = 0, nt = 0;
+  const tok = (orig, kind) => { if (!map.has(orig)) map.set(orig, kind === 'p' ? `〔人物${++np}〕` : `〔電話${++nt}〕`); return map.get(orig); };
+  const mask = t => (t || '')
+    .replace(/0\d{1,4}[-‐－ー−\s]?\d{1,4}[-‐－ー−\s]?\d{3,4}/g, m => m.replace(/\D/g, '').length >= 9 ? tok(m, 't') : m)
+    .replace(/([\p{sc=Han}々ァ-ヶー]{1,6})(さん|様|さま|くん|君|ちゃん|氏|先生)/gu,
+      (m, n, h) => NOT_NAMES.has(n) || NOT_NAMES.has(n.replace(/^[おご御]/, '')) ? m : tok(n, 'p') + h);
+  const unmask = t => { for (const [o, k] of map) t = t.split(k).join(o); return t; };
+  return { mask, unmask, count: () => map.size };
+}
+
+// ------------------------------------------------------------ 現場モード
+function setField(on) {
+  $('field').hidden = !on; document.body.classList.toggle('fieldmode', on);
+  localStorage.setItem('kiroku.field', on ? '1' : '');
+  if (on && !S.stream) startCamera();
+}
+
+// ------------------------------------------------------------ スマートグラス（ESP32）連携
+//   グラス → 写真・ボタン操作（短押し=撮影 / 1秒=★ / 3秒=記録開始・停止）
+//   画面   → 記録状態（グラスの小型パネルに表示）
+const glassOn = () => $('glassLink').checked;
+async function pushDeviceState(msg) {
+  if (!glassOn()) return;
+  const marks = S.timeline.filter(i => i.kind === 'mark').length;
+  const st = { rec: S.recording, elapsed: elapsedSec(), photos: S.photoNo, marks };
+  if (msg) st.msg = msg;
+  try { await fetch('/api/device/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(st) }); } catch {}
+}
 setInterval(async () => {
-  if (document.visibilityState !== 'visible') return;
+  if (!glassOn() || document.visibilityState !== 'visible') return;
   try {
     const j = await (await fetch('/api/device/poll')).json();
-    (j.photos || []).forEach(p => { add('photo', 'グラスから', { image: p.image }); beep(1200, .08); });
-  } catch {}
+    (j.photos || []).forEach(p => { add('photo', 'グラスから', { image: p.image }); beep(1200, .08); pushDeviceState('PHOTO'); });
+    for (const c of j.commands || []) {
+      if (c.cmd === 'mark') addMark('重要（グラス）');
+      else if (c.cmd === 'toggle') toggleRecord();
+      else if (c.cmd === 'photo') takePhoto();
+    }
+    $('glassState').textContent = '👓 グラス連携中';
+  } catch { $('glassState').textContent = '👓 通信エラー'; }
 }, 2000);
 
 // ------------------------------------------------------------ 初期化
@@ -494,19 +675,49 @@ setInterval(async () => {
     for (const [k, v] of Object.entries(st.templates)) { $('template').add(new Option(v, k)); tplName[k] = v; }
     $('aiState').textContent = st.ai ? 'AI接続' : 'AI未接続（簡易まとめ）';
     if (st.ai) $('aiState').classList.add('ai');
+    if (st.user) { $('userState').hidden = false; $('userState').textContent = '👤 ' + st.user; }
+    if (st.retention_days) { $('retState').hidden = false; $('retState').textContent = `保存期限 ${st.retention_days}日`; }
   } catch { $('aiState').textContent = 'サーバー未接続'; }
   if (SR) $('srState').textContent = '音声認識OK'; else setupSR();
+  $('glassLink').checked = localStorage.getItem('kiroku.glass') === '1';
+  $('glassState').hidden = !glassOn();
+  renderChips();
   restoreDraft();
+  if (localStorage.getItem('kiroku.field')) setField(true);
 })();
 
 $('btnCam').onclick = startCamera;
 $('btnFlip').onclick = () => { S.facing = S.facing === 'user' ? 'environment' : 'user'; startCamera(); };
-$('btnPhoto').onclick = $('fabPhoto').onclick = () => takePhoto();
+$('btnPhoto').onclick = $('fabPhoto').onclick = $('fPhoto').onclick = () => takePhoto();
 $('btnVideo').onclick = toggleVideo;
-$('btnRec').onclick = $('fabRec').onclick = toggleRecord;
-$('btnMark').onclick = $('fabMark').onclick = () => { add('mark', '重要'); beep(800, .1); };
+$('btnRec').onclick = $('fabRec').onclick = $('fRec').onclick = toggleRecord;
+$('btnMark').onclick = $('fabMark').onclick = $('fMark').onclick = () => addMark();
+$('btnField').onclick = () => setField(true);
+$('fExit').onclick = () => setField(false);
+$('btnNextCheck').onclick = nextCheck;
+$('histQ').oninput = filterHistory;
+$('glassLink').onchange = () => {
+  localStorage.setItem('kiroku.glass', glassOn() ? '1' : '');
+  $('glassState').hidden = !glassOn(); $('glassState').textContent = '👓 グラス';
+  if (glassOn()) pushDeviceState('READY');
+};
+// キーボード・Bluetoothリモコン（ページめくり用 ↑↓）
+document.addEventListener('keydown', e => {
+  const t = e.target;
+  if (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || e.ctrlKey || e.metaKey || e.altKey || e.isComposing) return;
+  const k = e.key.toLowerCase();
+  if (k === ' ' || k === 'r') toggleRecord();
+  else if (k === 'p' || k === 'arrowup' || k === 'pageup') takePhoto();
+  else if (k === 'm' || k === 'arrowdown' || k === 'pagedown') addMark();
+  else if (k === 'f') setField($('field').hidden);
+  else if (k === 'escape' && !$('field').hidden) setField(false);
+  else return;
+  e.preventDefault();
+});
 $('note').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing && e.target.value.trim()) { add('note', e.target.value.trim()); e.target.value = ''; } };
-$('title').oninput = $('template').onchange = $('doc').oninput = changed;
+$('title').oninput = $('instr').oninput = changed;
+$('template').onchange = () => { renderChips(); changed(); };
+$('doc').oninput = () => { updateCheckCount(); changed(); };
 $('btnNew').onclick = () => { if (S.saved || !S.timeline.length || confirm('保存していない記録は消えます。新しい記録を始めますか？')) resetSession(); };
 $('btnHist').onclick = openHistory;
 $('histClose').onclick = () => $('hist').close();

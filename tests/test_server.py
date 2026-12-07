@@ -85,6 +85,46 @@ class ServerTest(unittest.TestCase):
         self.assertTrue(photos[0]["image"].startswith("data:image/jpeg;base64,"))
         self.assertEqual(self.call("/api/device/poll")["photos"], [])
 
+    def test_device_commands_and_state(self):
+        self.call("/api/device/command", {"cmd": "mark"})
+        self.call("/api/device/command", {"cmd": "toggle"})
+        with self.assertRaises(urllib.error.HTTPError):
+            self.call("/api/device/command", {"cmd": "rm -rf"})
+        cmds = [c["cmd"] for c in self.call("/api/device/poll")["commands"]]
+        self.assertEqual(cmds, ["mark", "toggle"])
+        self.call("/api/device/state", {"rec": True, "elapsed": 75, "photos": 2, "marks": 1, "msg": "REC"})
+        # グラスは "rec":true を文字列検索するので、空白なしのJSONであること
+        with urllib.request.urlopen(self.base + "/api/device/state") as r:
+            raw = r.read().decode()
+        self.assertIn('"rec":true', raw)
+        self.assertIn('"elapsed":75', raw)
+
+    def test_delete_record(self):
+        sid = self.call("/api/save", {"id": "20261207_100000", "title": "消す", "timeline": []})["id"]
+        req = urllib.request.Request(f"{self.base}/api/records/{sid}", method="DELETE")
+        with urllib.request.urlopen(req) as r:
+            self.assertTrue(json.loads(r.read())["ok"])
+        self.assertFalse(any(r["id"] == sid for r in self.call("/api/records")["records"]))
+        with self.assertRaises(urllib.error.HTTPError):
+            urllib.request.urlopen(urllib.request.Request(f"{self.base}/api/records/{sid}", method="DELETE"))
+
+    def test_retention_purge(self):
+        import os
+        import time
+        sid = self.call("/api/save", {"id": "20200101_000000", "title": "古い", "timeline": []})["id"]
+        old = time.time() - 100 * 86400
+        os.utime(server.RECORDS / sid / "record.json", (old, old))
+        server.RETENTION_DAYS = 90
+        try:
+            self.assertEqual(server.purge_expired(), 1)
+        finally:
+            server.RETENTION_DAYS = 0
+        self.assertFalse((server.RECORDS / sid).exists())
+
+    def test_extra_instructions(self):
+        self.assertEqual(server.extra_block({}), "")
+        self.assertIn("<extra_instructions>\nやさしく\n</extra_instructions>", server.extra_block({"instructions": " やさしく "}))
+
 
 if __name__ == "__main__":
     unittest.main()

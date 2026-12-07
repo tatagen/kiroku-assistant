@@ -4,5 +4,12 @@
   "compatibility_date": "2026-12-01",
   "compatibility_flags": ["nodejs_compat"],
   "assets": { "directory": "./static", "binding": "ASSETS", "run_worker_first": true },
-  "kv_namespaces": [{ "binding": "RECORDS", "id": "fb3a203f674b46119658a0ceeae06e80" }]
+  "kv_namespaces": [{ "binding": "RECORDS", "id": "fb3a203f674b46119658a0ceeae06e80" }],
+  // グラスと画面の中継（スタッフごとに1つ）
+  "durable_objects": { "bindings": [{ "name": "DEVICE_HUB", "class_name": "DeviceHub" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["DeviceHub"] }],
+  "vars": {
+    // 記録の保存日数。過ぎると自動で消える（0 = 期限なし）。例：90
+    "RETENTION_DAYS": "0"
+  }
 }

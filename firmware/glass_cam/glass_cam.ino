@@ -1,8 +1,13 @@
 // 記録アシスタント スマートグラス用ファームウェア（試作）
 // 対象: ESP32-CAM (AI-Thinker)   Arduino IDE: ボード「AI Thinker ESP32-CAM」
 //
-// 動作: ボタンを押す → 撮影 → サーバーの /api/device/photo に JPEG を送信
-//       → 成功で短いピッ、失敗でブーッ（ピエゾ）。小型OLEDに状態を表示（任意）。
+// 動作（ボタン1つ）
+//   短く押す   → 撮影して /api/device/photo に JPEG を送信（成功ピッ／失敗ブーッ）
+//   1秒押す    → ★マーク（/api/device/command  {"cmd":"mark"}）       ピピッ
+//   3秒押す    → 記録開始・停止（{"cmd":"toggle"}）                   ピー
+//   2秒ごとに /api/device/state を読み、小型OLEDに「REC 12:34 / 写真数 / ★数」を表示。
+//   記録の開始・停止を検知したら音で知らせる。
+// 画面側（ブラウザ）で「👓 スマートグラスと連携」をオンにしておくこと。
 //
 // 配線（例）
 //   ボタン   : GPIO13 と GND の間（内部プルアップ使用）
@@ -15,7 +20,7 @@
 #include <WiFi.h>
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
-#include "secrets.h"   // WIFI_SSID, WIFI_PASS, SERVER_URL, APP_PASSWORD
+#include "secrets.h"   // WIFI_SSID, WIFI_PASS, SERVER_URL, DEVICE_USER, APP_PASSWORD
 
 #define USE_OLED 0
 #define PIN_BUTTON 13
@@ -26,6 +31,10 @@
 #include <Adafruit_SSD1306.h>   // ライブラリマネージャで「Adafruit SSD1306」を追加
 Adafruit_SSD1306 oled(128, 64, &Wire, -1);
 #endif
+
+#define LONG_MS 1000
+#define VLONG_MS 3000
+#define POLL_MS 2000
 
 // ---- AI-Thinker ESP32-CAM のカメラ配線
 #define PWDN_GPIO_NUM 32
@@ -87,24 +96,61 @@ void connectWiFi() {
   else show("NO WIFI", "check secrets.h");
 }
 
+// 共通：HTTP 接続（https なら試作用に証明書検証なし）
+bool beginHttp(HTTPClient& http, WiFiClientSecure& tls, const String& path) {
+  String url = String(SERVER_URL) + path;
+  bool ok;
+  if (url.startsWith("https")) { tls.setInsecure(); ok = http.begin(tls, url); }  // 本番では setCACert() を使う
+  else ok = http.begin(url);
+  if (ok) { http.setAuthorization(DEVICE_USER, APP_PASSWORD); http.setTimeout(15000); }
+  return ok;
+}
+
+bool sendCommand(const char* cmd) {
+  HTTPClient http; WiFiClientSecure tls;
+  if (!beginHttp(http, tls, "/api/device/command")) return false;
+  http.addHeader("Content-Type", "application/json");
+  int code = http.POST(String("{\"cmd\":\"") + cmd + "\"}");
+  http.end();
+  return code == 200;
+}
+
+// 画面側の記録状態（OLED表示用）
+bool stRec = false; long stElapsed = 0; int stPhotos = 0, stMarks = 0; uint32_t stAt = 0; bool stKnown = false;
+
+long jsonInt(const String& j, const char* key) {          // 小さなJSONから数値を取り出す（ライブラリ不要の簡易版）
+  int i = j.indexOf(String("\"") + key + "\":"); if (i < 0) return 0;
+  return j.substring(i + strlen(key) + 3).toInt();
+}
+void pollState() {
+  HTTPClient http; WiFiClientSecure tls;
+  if (!beginHttp(http, tls, "/api/device/state")) return;
+  if (http.GET() == 200) {
+    String j = http.getString();
+    bool rec = j.indexOf("\"rec\":true") >= 0;
+    if (stKnown && rec != stRec) { if (rec) { tone2(1500, 80); tone2(2000, 80); } else tone2(1000, 300); }
+    stRec = rec; stElapsed = jsonInt(j, "elapsed"); stPhotos = jsonInt(j, "photos"); stMarks = jsonInt(j, "marks");
+    stAt = millis(); stKnown = true;
+  }
+  http.end();
+}
+void showStatus() {
+  long s = stElapsed + (stRec ? (millis() - stAt) / 1000 : 0);
+  char l1[16], l2[32];
+  snprintf(l1, sizeof l1, "%s %02ld:%02ld", stRec ? "REC" : "STOP", s / 60, s % 60);
+  snprintf(l2, sizeof l2, "PHOTO %d  MARK %d", stPhotos, stMarks);
+  show(l1, l2);
+}
+
 bool sendPhoto() {
   camera_fb_t* fb = esp_camera_fb_get();
   if (!fb) { show("CAM ERR"); return false; }
 
-  String url = String(SERVER_URL) + "/api/device/photo";
   HTTPClient http;
   WiFiClientSecure tls;
-  bool ok;
-  if (url.startsWith("https")) {
-    tls.setInsecure();               // 試作用：証明書を検証しない。本番では setCACert() を使う
-    ok = http.begin(tls, url);
-  } else {
-    ok = http.begin(url);
-  }
+  bool ok = beginHttp(http, tls, "/api/device/photo");
   if (ok) {
-    http.setAuthorization("glass", APP_PASSWORD);   // Cloudflare版のBasic認証（PC版では無視される）
     http.addHeader("Content-Type", "image/jpeg");
-    http.setTimeout(15000);
     int code = http.POST(fb->buf, fb->len);
     ok = (code == 200);
     show(ok ? "SENT" : "SEND ERR", String(code).c_str());
@@ -129,13 +175,33 @@ void setup() {
 }
 
 void loop() {
-  static uint32_t last = 0;
-  if (digitalRead(PIN_BUTTON) == LOW && millis() - last > 800) {   // 押しっぱなし・チャタリング対策
-    last = millis();
+  static uint32_t lastPoll = 0;
+  if (digitalRead(PIN_BUTTON) == LOW) {
+    delay(30);                                                     // チャタリング対策
+    uint32_t t0 = millis(); bool cue1 = false, cue3 = false;
+    while (digitalRead(PIN_BUTTON) == LOW) {                       // 押している長さを測る（区切りで音を出す）
+      uint32_t d = millis() - t0;
+      if (!cue1 && d >= LONG_MS) { tone2(1800, 40); cue1 = true; }
+      if (!cue3 && d >= VLONG_MS) { tone2(1800, 40); tone2(1800, 40); cue3 = true; }
+      delay(10);
+    }
+    uint32_t held = millis() - t0;
     connectWiFi();
-    show("SHOT...");
-    tone2(1500, 30);                                               // シャッター音
-    if (sendPhoto()) beepOk(); else beepFail();
+    if (held >= VLONG_MS) {
+      show("REC/STOP"); if (sendCommand("toggle")) tone2(2000, 200); else beepFail();
+    } else if (held >= LONG_MS) {
+      show("MARK *"); if (sendCommand("mark")) { beepOk(); beepOk(); } else beepFail();
+    } else {
+      show("SHOT...");
+      tone2(1500, 30);                                             // シャッター音
+      if (sendPhoto()) beepOk(); else beepFail();
+    }
+    lastPoll = 0;                                                  // すぐ状態を取り直す
   }
+  if (millis() - lastPoll > POLL_MS) {
+    lastPoll = millis();
+    if (WiFi.status() == WL_CONNECTED) pollState();
+  }
+  if (stKnown) showStatus();
   delay(20);
 }

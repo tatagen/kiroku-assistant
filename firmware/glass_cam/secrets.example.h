@@ -3,4 +3,7 @@
 #define WIFI_PASS    "your-wifi-password"
 // PC版: "http://192.168.x.x:8000"   Cloudflare版: "https://kiroku-assistant.<あなた>.workers.dev"
 #define SERVER_URL   "http://192.168.1.10:8000"
+// Cloudflare版で USERS（スタッフごとのログイン）を使う場合は、その名前とパスワードを書く。
+// 共用パスワード（APP_PASSWORD）だけの場合、DEVICE_USER は何でもよい。PC版では両方とも無視される。
+#define DEVICE_USER  "glass"
 #define APP_PASSWORD "Cloudflare版で設定したパスワード"

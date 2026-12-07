@@ -16,8 +16,10 @@ import datetime as dt
 import json
 import os
 import re
+import shutil
 import ssl
 import threading
+import time
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -42,9 +44,14 @@ except Exception as e:  # SDK未導入・認証なしでもアプリ自体は動
     print(f"[info] Claude API は無効です（{e.__class__.__name__}）。簡易まとめモードで動作します。")
     _client = None
 
-# ESP32 などデバイスから届いた写真を一時的に保持（UIがポーリングして取り込む）
+# ESP32 スマートグラスとの中継（メモリ上）
+#   グラス → 写真・コマンド（mark / toggle）→ 画面がポーリングして取り込む
+#   画面   → 記録状態 → グラスがポーリングして小型パネルに表示
 _device_photos: list[dict] = []
+_device_cmds: list[dict] = []
+_device_state: dict = {"rec": False, "elapsed": 0, "photos": 0, "marks": 0, "msg": "READY"}
 _device_lock = threading.Lock()
+RETENTION_DAYS = 0  # 0 = 期限なし（--retention-days で変更）
 
 
 # ---------------------------------------------------------------- テンプレート（Cloudflare版と共通）
@@ -74,6 +81,12 @@ def build_source_text(data: dict) -> str:
     return "\n".join(lines)
 
 
+def extra_block(data: dict) -> str:
+    """利用者が書いた追加指示（例：家族への説明用に平易に）。"""
+    extra = (data.get("instructions") or "").strip()[:1000]
+    return f"\n\n<extra_instructions>\n{extra}\n</extra_instructions>" if extra else ""
+
+
 def generate_with_claude(data: dict) -> dict:
     tpl = TEMPLATES.get(data.get("template"), TEMPLATES["meeting"])
     title = data.get("title") or "（無題）"
@@ -100,7 +113,8 @@ def generate_with_claude(data: dict) -> dict:
 
 <record>
 {source or '（文字起こし・メモなし）'}
-</record>""",
+</record>"""
+            + extra_block(data),
         }
     )
 
@@ -177,6 +191,20 @@ def save_session(data: dict) -> str:
     return sid
 
 
+def purge_expired() -> int:
+    """保存期限を過ぎた記録を削除する（RETENTION_DAYS が 0 なら何もしない）。"""
+    if RETENTION_DAYS <= 0:
+        return 0
+    limit = time.time() - RETENTION_DAYS * 86400
+    n = 0
+    for d in RECORDS.iterdir():
+        f = d / "record.json"
+        if d.is_dir() and f.is_file() and f.stat().st_mtime < limit:
+            shutil.rmtree(d, ignore_errors=True)
+            n += 1
+    return n
+
+
 # ---------------------------------------------------------------- HTTP
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *a, **kw):
@@ -187,7 +215,7 @@ class Handler(SimpleHTTPRequestHandler):
             super().log_message(fmt, *args)
 
     def _json(self, obj, code=200):
-        body = json.dumps(obj, ensure_ascii=False).encode()
+        body = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode()
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -200,12 +228,17 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path)
         if u.path == "/api/status":
-            return self._json({"ai": _client is not None, "model": MODEL, "templates": {k: v["name"] for k, v in TEMPLATES.items()}})
+            return self._json({"ai": _client is not None, "model": MODEL, "user": "", "retention_days": RETENTION_DAYS,
+                               "templates": {k: v["name"] for k, v in TEMPLATES.items()}})
         if u.path == "/api/device/poll":
             with _device_lock:
-                items = list(_device_photos)
+                items, cmds = list(_device_photos), list(_device_cmds)
                 _device_photos.clear()
-            return self._json({"photos": items})
+                _device_cmds.clear()
+            return self._json({"photos": items, "commands": cmds})
+        if u.path == "/api/device/state":  # グラスが読む
+            with _device_lock:
+                return self._json(dict(_device_state))
         if u.path == "/api/records":  # 保存済み記録の一覧（新しい順）
             out = []
             for d in sorted(RECORDS.iterdir(), reverse=True):
@@ -216,7 +249,8 @@ class Handler(SimpleHTTPRequestHandler):
                     except ValueError:
                         continue
                     out.append({"id": d.name, "title": m.get("title", ""), "template": m.get("template", ""),
-                                "date": m.get("date", ""), "items": len(m.get("timeline", []))})
+                                "date": m.get("date", ""), "items": len(m.get("timeline", [])),
+                                "author": m.get("author", "")})
             return self._json({"records": out})
         m = re.fullmatch(r"/api/records/([0-9A-Za-z_\-]+)(?:/([0-9A-Za-z_.\-]+))?", u.path)
         if m:
@@ -243,6 +277,16 @@ class Handler(SimpleHTTPRequestHandler):
             return self._json(rec)
         return super().do_GET()
 
+    def do_DELETE(self):
+        m = re.fullmatch(r"/api/records/([0-9A-Za-z_\-]+)", urlparse(self.path).path)
+        if not m:
+            return self._json({"error": "not found"}, 404)
+        d = RECORDS / m.group(1)
+        if not (d / "record.json").is_file():
+            return self._json({"error": "not found"}, 404)
+        shutil.rmtree(d)
+        return self._json({"ok": True})
+
     def do_POST(self):
         u = urlparse(self.path)
         try:
@@ -258,7 +302,9 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._json(generate_local(data))
 
             if u.path == "/api/save":
-                return self._json({"id": save_session(json.loads(self._body()))})
+                sid = save_session(json.loads(self._body()))
+                purge_expired()
+                return self._json({"id": sid})
 
             if u.path == "/api/media":  # 録音・録画ファイル（バイナリ）
                 q = parse_qs(u.query)
@@ -268,6 +314,20 @@ class Handler(SimpleHTTPRequestHandler):
                 d.mkdir(parents=True, exist_ok=True)
                 (d / name).write_bytes(self._body())
                 return self._json({"ok": True, "file": f"{sid}/{name}"})
+
+            if u.path == "/api/device/state":  # 画面が記録状態を書く
+                st = json.loads(self._body())
+                with _device_lock:
+                    _device_state.update({k: st[k] for k in ("rec", "elapsed", "photos", "marks", "msg") if k in st})
+                return self._json({"ok": True})
+
+            if u.path == "/api/device/command":  # グラスのボタン操作（mark / toggle）
+                cmd = json.loads(self._body()).get("cmd")
+                if cmd not in ("mark", "toggle", "photo"):
+                    return self._json({"error": "unknown command"}, 400)
+                with _device_lock:
+                    _device_cmds.append({"cmd": cmd, "time": dt.datetime.now().strftime("%H:%M:%S")})
+                return self._json({"ok": True})
 
             if u.path == "/api/device/photo":  # ESP32 などから JPEG をそのまま POST
                 raw = self._body()
@@ -286,7 +346,12 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=None)
     ap.add_argument("--https", action="store_true", help="cert.pem / key.pem を使って HTTPS で起動（スマホ用）")
+    ap.add_argument("--retention-days", type=int, default=0, help="この日数を過ぎた記録を自動削除（0=削除しない）")
     a = ap.parse_args()
+    global RETENTION_DAYS
+    RETENTION_DAYS = a.retention_days
+    if purge_expired():
+        print(f"保存期限（{RETENTION_DAYS}日）を過ぎた記録を削除しました")
     port = a.port or (8443 if a.https else 8000)
     srv = ThreadingHTTPServer(("0.0.0.0", port), Handler)
     scheme = "http"

@@ -1,8 +1,13 @@
 // 記録アシスタント — Cloudflare Workers 版
 // server.py と同じAPIを提供する。画面は static/ を配信。保存先は Workers KV（RECORDS）。
-// 秘密情報（wrangler secret put で設定）:
-//   APP_PASSWORD      … 画面・API・グラスから使うパスワード（Basic認証。ユーザー名は何でもよい）
+// 秘密情報（ダッシュボードか wrangler secret put で設定）:
+//   APP_PASSWORD      … 共用パスワード（Basic認証。ユーザー名は何でもよい）
+//   USERS             … スタッフごとのログイン（任意）。「名前:パスワード,名前2:パスワード2」
+//                        設定すると記録に作成者が残り、グラスの中継もスタッフごとに分かれる
 //   ANTHROPIC_API_KEY … 未設定なら「簡易まとめ」で動く
+// 変数（wrangler.jsonc の vars）:
+//   RETENTION_DAYS    … 記録の保存日数。過ぎると自動で消える（0 = 期限なし）
+import { DurableObject } from "cloudflare:workers";
 import Anthropic from "@anthropic-ai/sdk";
 import P from "../prompts.json";
 
@@ -14,18 +19,27 @@ const now = () =>
 const safeId = (s) => (s || "").replace(/[^0-9A-Za-z_-]/g, "").slice(0, 64) || Date.now().toString();
 
 // ---------------------------------------------------------------- 認証
-function authorized(req, env) {
-  if (!env.APP_PASSWORD) return false; // パスワード未設定のまま公開しない
-  const h = req.headers.get("Authorization") || "";
-  if (!h.startsWith("Basic ")) return false;
-  let decoded = "";
-  try { decoded = atob(h.slice(6)); } catch { return false; }
-  const pass = decoded.slice(decoded.indexOf(":") + 1);
-  const a = new TextEncoder().encode(pass), b = new TextEncoder().encode(env.APP_PASSWORD);
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+function same(x, y) { // 時間差で推測されにくい比較
+  const a = new TextEncoder().encode(x), b = new TextEncoder().encode(y);
+  let diff = a.length ^ b.length;
+  for (let i = 0; i < Math.max(a.length, b.length); i++) diff |= (a[i] ?? 0) ^ (b[i] ?? 0);
   return diff === 0;
+}
+// ログインできたら利用者名（共用パスワードなら ""）、できなければ null
+function authorize(req, env) {
+  const h = req.headers.get("Authorization") || "";
+  if (!h.startsWith("Basic ")) return null;
+  let decoded = "";
+  try { decoded = new TextDecoder().decode(b64ToBytes(h.slice(6))); } catch { return null; }
+  const i = decoded.indexOf(":");
+  const name = decoded.slice(0, i), pass = decoded.slice(i + 1);
+  let user = null;
+  for (const pair of (env.USERS || "").split(",")) {
+    const j = pair.indexOf(":");
+    if (j > 0 && same(pair.slice(0, j).trim(), name) && same(pair.slice(j + 1).trim(), pass)) user = name;
+  }
+  if (user === null && env.APP_PASSWORD && same(env.APP_PASSWORD, pass)) user = "";
+  return user; // パスワードが1つも設定されていなければ誰も入れない
 }
 const unauthorized = () =>
   new Response("パスワードが必要です", { status: 401, headers: { "WWW-Authenticate": 'Basic realm="kiroku", charset="UTF-8"' } });
@@ -43,6 +57,15 @@ function sourceText(data) {
       default: return "";
     }
   }).filter(Boolean).join("\n");
+}
+
+function extraBlock(data) { // 利用者が書いた追加指示
+  const extra = (data.instructions || "").trim().slice(0, 1000);
+  return extra ? `
+
+<extra_instructions>
+${extra}
+</extra_instructions>` : "";
 }
 
 async function generateWithClaude(data, env) {
@@ -67,7 +90,7 @@ ${tpl.format.replaceAll("{title}", title)}
 
 <record>
 ${sourceText(data) || "（文字起こし・メモなし）"}
-</record>`,
+</record>${extraBlock(data)}`,
   });
 
   const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY });
@@ -113,7 +136,8 @@ function generateLocal(data) {
 const MIME = { jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", webp: "image/webp", webm: "video/webm",
   mp4: "video/mp4", ogg: "audio/ogg", json: "application/json; charset=utf-8", md: "text/markdown; charset=utf-8" };
 const KV_MAX = 25 * 1024 * 1024; // KV の1件あたり上限
-async function put(env, key, value, metadata, ttl) {
+const retentionTtl = (env) => (Number(env.RETENTION_DAYS) > 0 ? Number(env.RETENTION_DAYS) * 86400 : undefined);
+async function put(env, key, value, metadata, ttl = retentionTtl(env)) {
   const size = typeof value === "string" ? new TextEncoder().encode(value).length : value.byteLength;
   if (size > KV_MAX) throw new Error(`ファイルが大きすぎます（${Math.round(size / 1048576)}MB）。25MB以下にしてください（長い録画は分けてください）`);
   await env.RECORDS.put(key, value, { ...(metadata && { metadata }), ...(ttl && { expirationTtl: ttl }) });
@@ -131,7 +155,8 @@ function bytesToB64(buf) {
   return btoa(s);
 }
 
-async function saveSession(data, env) {
+async function saveSession(data, env, user) {
+  if (user) data.author = user;
   const sid = safeId(data.id);
   const tl = [];
   for (const raw of data.timeline || []) {
@@ -146,33 +171,73 @@ async function saveSession(data, env) {
   }
   const { timeline, ...meta } = data;
   await put(env, `records/${sid}/record.json`, JSON.stringify({ ...meta, timeline: tl }, null, 2),
-    { title: meta.title || "", template: meta.template || "", date: meta.date || "", items: tl.length });
+    { title: meta.title || "", template: meta.template || "", date: meta.date || "", items: tl.length,
+      author: meta.author || "" });
   if (data.markdown)
     await put(env, `records/${sid}/document.md`, data.markdown);
   return sid;
 }
 
+// ---------------------------------------------------------------- グラス中継（Durable Object）
+// グラス ⇄ 画面 の短いやり取りを KV ではなくここで受ける（KV は無料枠の書き込み・一覧回数が少ないため）。
+// スタッフごと（USERS のログイン名ごと）に1つ。
+export class DeviceHub extends DurableObject {
+  async pushPhoto(b64, time) {
+    const keys = [...(await this.ctx.storage.list({ prefix: "p:" })).keys()];
+    if (keys.length >= 20) await this.ctx.storage.delete(keys.slice(0, keys.length - 19)); // 取り込まれない写真はためすぎない
+    await this.ctx.storage.put(`p:${Date.now()}`, { time, image: "data:image/jpeg;base64," + b64 });
+  }
+  async pushCommand(cmd, time) {
+    const cmds = (await this.ctx.storage.get("cmds")) || [];
+    cmds.push({ cmd, time });
+    await this.ctx.storage.put("cmds", cmds.slice(-20));
+  }
+  async poll() {
+    const m = await this.ctx.storage.list({ prefix: "p:" });
+    const commands = (await this.ctx.storage.get("cmds")) || [];
+    await this.ctx.storage.delete([...m.keys(), "cmds"]);
+    return { photos: [...m.values()], commands };
+  }
+  async setState(st) {
+    const cur = (await this.ctx.storage.get("state")) || {};
+    for (const k of ["rec", "elapsed", "photos", "marks", "msg"]) if (k in st) cur[k] = st[k];
+    await this.ctx.storage.put("state", cur);
+  }
+  async getState() {
+    return (await this.ctx.storage.get("state")) || { rec: false, elapsed: 0, photos: 0, marks: 0, msg: "READY" };
+  }
+}
+
 // ---------------------------------------------------------------- ルーティング
 export default {
   async fetch(req, env) {
-    if (!authorized(req, env)) return unauthorized();
+    const user = authorize(req, env);
+    if (user === null) return unauthorized();
     const url = new URL(req.url);
     const p = url.pathname;
+    const hub = () => env.DEVICE_HUB.get(env.DEVICE_HUB.idFromName(user || "default"));
     try {
       if (req.method === "GET" && p === "/api/status") {
-        return json({ ai: !!env.ANTHROPIC_API_KEY, model: P.model,
+        return json({ ai: !!env.ANTHROPIC_API_KEY, model: P.model, user, retention_days: Number(env.RETENTION_DAYS) || 0,
           templates: Object.fromEntries(Object.entries(P.templates).map(([k, v]) => [k, v.name])) });
       }
-      if (req.method === "GET" && p === "/api/device/poll") {
-        const list = await env.RECORDS.list({ prefix: "device/" });
-        const photos = [];
-        for (const k of list.keys) {
-          const buf = await env.RECORDS.get(k.name, "arrayBuffer");
-          if (buf) photos.push({ time: k.metadata?.time || "", image: "data:image/jpeg;base64," + bytesToB64(buf) });
-          await env.RECORDS.delete(k.name);
-        }
-        return json({ photos });
+      // ---- グラス連携
+      if (req.method === "GET" && p === "/api/device/poll") return json(await hub().poll());
+      if (req.method === "GET" && p === "/api/device/state") return json(await hub().getState());
+      if (req.method === "POST" && p === "/api/device/state") { await hub().setState(await req.json()); return json({ ok: true }); }
+      if (req.method === "POST" && p === "/api/device/command") {
+        const { cmd } = await req.json();
+        if (!["mark", "toggle", "photo"].includes(cmd)) return json({ error: "unknown command" }, 400);
+        await hub().pushCommand(cmd, now());
+        return json({ ok: true });
       }
+      if (req.method === "POST" && p === "/api/device/photo") {
+        const buf = await req.arrayBuffer();
+        if (buf.byteLength > 1_500_000) return json({ error: "写真が大きすぎます（1.5MBまで）" }, 413);
+        await hub().pushPhoto(bytesToB64(buf), now());
+        return json({ ok: true });
+      }
+      // ---- 記録
       if (req.method === "GET" && p === "/api/records") {
         const records = [];
         let cursor;
@@ -186,6 +251,12 @@ export default {
         return json({ records });
       }
       const rm = /^\/api\/records\/([0-9A-Za-z_-]+)(?:\/([0-9A-Za-z_.-]+))?$/.exec(p);
+      if (req.method === "DELETE" && rm && !rm[2]) {
+        const l = await env.RECORDS.list({ prefix: `records/${rm[1]}/` });
+        if (!l.keys.length) return json({ error: "not found" }, 404);
+        await Promise.all(l.keys.map((k) => env.RECORDS.delete(k.name)));
+        return json({ ok: true });
+      }
       if (req.method === "GET" && rm) {
         if (rm[2]) {
           const buf = await env.RECORDS.get(`records/${rm[1]}/${rm[2]}`, "arrayBuffer");
@@ -210,17 +281,13 @@ export default {
         return json(generateLocal(data));
       }
       if (req.method === "POST" && p === "/api/save") {
-        return json({ id: await saveSession(await req.json(), env) });
+        return json({ id: await saveSession(await req.json(), env, user) });
       }
       if (req.method === "POST" && p === "/api/media") {
         const sid = safeId(url.searchParams.get("id"));
         const name = (url.searchParams.get("name") || "media.webm").replace(/[^0-9A-Za-z_.-]/g, "");
         await put(env, `records/${sid}/${name}`, await req.arrayBuffer());
         return json({ ok: true, file: `${sid}/${name}` });
-      }
-      if (req.method === "POST" && p === "/api/device/photo") {
-        await put(env, `device/${Date.now()}.jpg`, await req.arrayBuffer(), { time: now() }, 3600);
-        return json({ ok: true });
       }
       if (p.startsWith("/api/")) return json({ error: "not found" }, 404);
       return env.ASSETS.fetch(req);
