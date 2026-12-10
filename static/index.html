@@ -418,6 +418,7 @@ function handleFinal(text) {
     if (/まとめて|議事録作って|文書作って/.test(text)) { generate(); return; }
   }
   add('speech', text);
+  badgeSay(text);
 }
 
 async function toggleRecord() {
@@ -438,7 +439,7 @@ async function toggleRecord() {
       rec.start(1000); S.audioRec = rec;
     }
     try { S.wakeLock = await navigator.wakeLock?.request('screen'); } catch {}   // 記録中は画面を消さない
-    setRecUI(true); speak('記録を開始します');
+    S.badge = ''; setRecUI(true); speak('記録を開始します');
   } else {
     S.recording = false;
     const pending = $('interim').textContent.trim();   // 話し途中の内容を取りこぼさない
@@ -514,6 +515,7 @@ async function generate() {
       + (useMask && mk.count() ? `・伏せ字${mk.count()}件` : '') + (n ? `・要確認 ${n}箇所` : '');
     if (j.warning) { $('genWarn').hidden = false; $('genWarn').textContent = j.warning; }
     speak('文書ができました');
+    badgeSay('文書ができました' + (n ? `・要確認${n}箇所` : '') + '　' + firstLine($('doc').value));
   } catch (e) { $('genState').textContent = '失敗: ' + e.message; }
   clearInterval(tick);
   $('btnGen').disabled = false;
@@ -648,11 +650,15 @@ function setField(on) {
 //   画面   → 記録状態（グラスの小型パネルに表示）
 const glassOn = () => $('glassLink').checked;
 const STALE_MS = 10000;   // これより前のボタン操作は実行しない（画面を開く前にたまった操作で勝手に記録が始まらないように）
+// 名札・グラスの画面に出す日本語の1文（最新の発言、文書ができたお知らせ など）
+function badgeSay(t) { S.badge = String(t).replace(/\s+/g, ' ').trim().slice(-120); pushDeviceState(); }
+const firstLine = md => (md.split('\n').map(l => l.replace(/^[#>*\-\s\d.|]+/, '').trim()).find(l => l.length > 4) || '').slice(0, 60);
 async function pushDeviceState(msg) {
   if (!glassOn()) return;
   const marks = S.timeline.filter(i => i.kind === 'mark').length;
   const st = { rec: S.recording, elapsed: elapsedSec(), photos: S.photoNo, marks };
   if (msg) st.msg = msg;
+  st.text = S.badge || '';
   try { await fetch('/api/device/state', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(st) }); } catch {}
 }
 setInterval(async () => {

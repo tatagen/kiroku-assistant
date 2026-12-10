@@ -49,7 +49,7 @@ except Exception as e:  # SDK未導入・認証なしでもアプリ自体は動
 #   画面   → 記録状態 → グラスがポーリングして小型パネルに表示
 _device_photos: list[dict] = []
 _device_cmds: list[dict] = []
-_device_state: dict = {"rec": False, "elapsed": 0, "photos": 0, "marks": 0, "msg": "READY"}
+_device_state: dict = {"rec": False, "elapsed": 0, "photos": 0, "marks": 0, "msg": "READY", "text": ""}
 _device_lock = threading.Lock()
 RETENTION_DAYS = 0  # 0 = 期限なし（--retention-days で変更）
 
@@ -318,7 +318,7 @@ class Handler(SimpleHTTPRequestHandler):
             if u.path == "/api/device/state":  # 画面が記録状態を書く
                 st = json.loads(self._body())
                 with _device_lock:
-                    _device_state.update({k: st[k] for k in ("rec", "elapsed", "photos", "marks", "msg") if k in st})
+                    _device_state.update({k: st[k] for k in ("rec", "elapsed", "photos", "marks", "msg", "text") if k in st})
                 return self._json({"ok": True})
 
             if u.path == "/api/device/command":  # グラスのボタン操作（mark / toggle）

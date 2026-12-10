@@ -200,11 +200,11 @@ export class DeviceHub extends DurableObject {
   }
   async setState(st) {
     const cur = (await this.ctx.storage.get("state")) || {};
-    for (const k of ["rec", "elapsed", "photos", "marks", "msg"]) if (k in st) cur[k] = st[k];
+    for (const k of ["rec", "elapsed", "photos", "marks", "msg", "text"]) if (k in st) cur[k] = st[k];
     await this.ctx.storage.put("state", cur);
   }
   async getState() {
-    return (await this.ctx.storage.get("state")) || { rec: false, elapsed: 0, photos: 0, marks: 0, msg: "READY" };
+    return (await this.ctx.storage.get("state")) || { rec: false, elapsed: 0, photos: 0, marks: 0, msg: "READY", text: "" };
   }
 }
 

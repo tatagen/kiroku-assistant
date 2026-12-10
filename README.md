@@ -117,3 +117,15 @@ C:\Users\User\.sgvenv\Scripts\python.exe -X utf8 -m unittest discover tests
 - AIで作った文書は必ず人が確認する。不確かな箇所には【要確認】が付く
 - Chrome/Edge の音声認識は、音声を Google/Microsoft のサーバーで処理する。AI 文書作成では、文字起こしと写真が Anthropic に送信される
 - 患者・利用者の個人情報を扱う前に、施設の規程と同意の取り方を確認する
+
+## AI名札（firmware/ai_badge）
+
+胸に付ける名札型の試作です。配線は「カメラなしの接続テスト」と同じ（ESP32＋0.96インチOLED＋圧電センサー）。
+
+- ふだん：役割と名前（`secrets.h` の `BADGE_ROLE` / `BADGE_NAME`。日本語可）と、お知らせを表示
+- トントン：記録開始・停止。トン：★マーク
+- 記録中：「● 記録中 mm:ss」と、聞き取った最新の発言を日本語で表示
+- 文書を作ると「文書ができました・要確認n箇所」と最初の一文を表示
+
+画面側は `/api/device/state` の `text` に表示用の1文を入れて送ります。
+ライブラリは LovyanGFX（日本語フォント入り）。ボードは ESP32 Dev Module、Partition Scheme は「Huge APP (3MB No OTA)」。
